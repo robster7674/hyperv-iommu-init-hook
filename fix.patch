@@ -36,7 +36,7 @@ intel-iommu,intremap=on,caching-mode=on, booted with intel_iommu=on:
 group" lines.  With this patch the devices get their groups.  Without
 kvm=off the guest detects KVM and is not affected.
 
-Tested on mainline 426c963dc351 (v7.4-rc7-120), x86_64_defconfig plus
+Tested on mainline v7.4-rc7-120-g426c963dc351, x86_64_defconfig plus
 Hyper-V, its pvIOMMU and VT-d, as a guest of QEMU 8.2.2 with KVM on an
 AMD EPYC 7763 (the reproducer linked below, run by GitHub Actions).
 Without this patch, the guest that detects Hyper-V has no IOMMU groups
