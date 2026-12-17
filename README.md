@@ -102,7 +102,8 @@ with a commit). It passes when the unpatched kernel fails and the fixed kernel p
 ### 2026-12-17, mainline `426c963dc351` (v7.4-rc7-120)
 
 GitHub-hosted runner: AMD EPYC 7763, QEMU 8.2.2 with KVM
-([run](https://github.com/robster7674/hyperv-iommu-init-hook/actions/runs/50146374375)).
+([run](https://github.com/robster7674/hyperv-iommu-init-hook/actions/runs/50151706288), with the final fix;
+[run](https://github.com/robster7674/hyperv-iommu-init-hook/actions/runs/50146374375) with the `-ENODEV`-only version gave the same table).
 
 | Kernel | `intel_iommu=` | Guest detects KVM | Guest detects Hyper-V (`kvm=off`) | Result |
 |---|---|---|---|---|
