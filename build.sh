@@ -6,8 +6,9 @@
 #
 # Fetches <sha> from the mainline GitHub mirror (REPO overrides it) into
 # <work-dir>, configures x86_64_defconfig + kvm_guest.config with Hyper-V,
-# its pvIOMMU and VT-d built in, and writes <out-dir>/bzImage-base and
-# <out-dir>/bzImage-fix.  J sets make's job count (default: nproc).
+# its pvIOMMU, VT-d and VT-d's debugfs (repro.sh reads it) built in, and
+# writes <out-dir>/bzImage-base and <out-dir>/bzImage-fix.  J sets make's
+# job count (default: nproc).
 #
 set -euo pipefail
 
@@ -37,9 +38,10 @@ grep -q 'iommu_init = hv_iommu_init;' arch/x86/hyperv/hv_init.c || {
 
 make -s x86_64_defconfig kvm_guest.config
 scripts/config -e HYPERVISOR_GUEST -e HYPERV -e HYPERV_PVIOMMU \
-	-e INTEL_IOMMU -e IRQ_REMAP -e DEBUG_FS -e BLK_DEV_INITRD
+	-e INTEL_IOMMU -e IRQ_REMAP -e DEBUG_FS -e BLK_DEV_INITRD \
+	-e IOMMU_DEBUGFS -e INTEL_IOMMU_DEBUGFS
 make -s olddefconfig
-for c in HYPERV HYPERV_PVIOMMU INTEL_IOMMU DEBUG_FS; do
+for c in HYPERV HYPERV_PVIOMMU INTEL_IOMMU DEBUG_FS INTEL_IOMMU_DEBUGFS; do
 	grep -q "^CONFIG_$c=y" .config || { echo "CONFIG_$c is not =y" >&2; exit 1; }
 done
 

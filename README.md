@@ -75,18 +75,19 @@ vfio-pci. After a rebase from v7.2 onto v7.4-rc7, vfio-pci could no longer bind 
 `-device intel-iommu,intremap=on,caching-mode=on`) four times: with `intel_iommu=on` and `intel_iommu=off`, each with
 `-cpu host,hv-relaxed,hv-vpindex,hv-time,hv-synic` (the guest detects KVM) and with `kvm=off` added (the guest detects
 Hyper-V). A busybox initramfs prints the number of IOMMU groups, the entries in `/sys/class/iommu`, and whether
-`/sys/kernel/debug/iommu/intel` exists (`intel_iommu_init()` creates it whether or not DMA remapping is on), then
-powers off.
+`/sys/kernel/debug/iommu/intel` exists (`intel_iommu_init()` creates it whether or not DMA remapping is on, with
+`CONFIG_INTEL_IOMMU_DEBUGFS=y`), then powers off.
 
-A kernel passes when the `kvm=off` boots report the same as the KVM boots. The KVM boot with `intel_iommu=on` must
-show IOMMU groups, or the setup is wrong and the run is an error rather than a result. Exit status 0 means all kernels
+A kernel passes when the `kvm=off` boots report the same as the KVM boots. The KVM boots must show the VT-d debugfs
+directory, and with `intel_iommu=on` IOMMU groups too; otherwise the setup is wrong and the run is an error rather than
+a result. Exit status 0 means all kernels
 passed, 1 that one failed, 2 an error.
 
 It needs `qemu-system-x86_64`, a writable `/dev/kvm` and a static busybox (`busybox-static` on Debian and Ubuntu).
 Nested KVM is not needed: the guest is a single level.
 
 `build.sh` configures `x86_64_defconfig` + `kvm_guest.config` with `CONFIG_HYPERV`, `CONFIG_HYPERV_PVIOMMU`,
-`CONFIG_INTEL_IOMMU`, `CONFIG_IRQ_REMAP` and `CONFIG_DEBUG_FS` built in, and builds the commit as is and with
+`CONFIG_INTEL_IOMMU`, `CONFIG_IRQ_REMAP`, `CONFIG_DEBUG_FS` and `CONFIG_INTEL_IOMMU_DEBUGFS` built in, and builds the commit as is and with
 `fix.patch`.
 
 ## Results

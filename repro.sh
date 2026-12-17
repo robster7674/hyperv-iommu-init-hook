@@ -16,7 +16,7 @@
 #   iommus         entries in /sys/class/iommu
 #   intel_debugfs  whether /sys/kernel/debug/iommu/intel exists, which
 #                  intel_iommu_init() creates whether or not DMA
-#                  remapping is on
+#                  remapping is on (needs CONFIG_INTEL_IOMMU_DEBUGFS)
 #
 # A kernel passes when, for both command lines, the kvm=off boot reports
 # the same as the KVM boot.  Exit status: 0 all kernels pass, 1 some
@@ -102,9 +102,15 @@ for k in "$@"; do
 			echo "$name  $opt  $tag  (${hv:-no hypervisor line}): $res"
 			r+=("$res")
 		done
-		# The KVM boot is the reference; it must show the emulated VT-d.
+		# The KVM boot is the reference.  It must show the emulated VT-d
+		# and its debugfs, or the comparison would prove nothing.
 		if [ "$opt" = intel_iommu=on ] && [[ "${r[0]}" == "groups=0 "* ]]; then
 			echo "$name  $opt: ERROR: no IOMMU groups even when the guest detects KVM"
+			err=1
+			continue
+		fi
+		if [[ "${r[0]}" != *"intel_debugfs=yes" ]]; then
+			echo "$name  $opt: ERROR: no VT-d debugfs even when the guest detects KVM (CONFIG_INTEL_IOMMU_DEBUGFS?)"
 			err=1
 			continue
 		fi
