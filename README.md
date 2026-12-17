@@ -4,7 +4,7 @@ Since commit 2690d4156b51 ("iommu/hyperv: Add para-virtualized IOMMU support for
 `hyperv_init()` sets `x86_init.iommu.iommu_init = hv_iommu_init` unconditionally. `hyperv_init()` runs as
 `x86_platform.apic_post_init`, after `pci_iommu_alloc()` has already pointed that hook at the driver of the IOMMU that
 firmware describes (`intel_iommu_init`, `amd_iommu_init` or `gart_iommu_init`). The hook is overwritten, and
-`hv_iommu_init()` returns `-ENODEV` when Hyper-V offers no IOMMU of its own or another one was detected. The real
+`hv_iommu_init()` fails (with `-ENODEV`) when Hyper-V offers no IOMMU of its own or another one was detected. The real
 driver's init never runs.
 
 The effect, for a guest that detects Hyper-V and has an emulated VT-d (for example QEMU/KVM with Hyper-V
@@ -34,28 +34,32 @@ that runs both on a mainline commit. Everything can be re-run from here.
 
 ## The fix
 
-Keep the previous hook and call it when `hv_iommu_init()` returns `-ENODEV`:
+Keep the previous hook and call it whenever `hv_iommu_init()` fails, putting `iommu_detected` back as it was:
 
 ```c
 static int __init hv_iommu_init_or_old(void)
 {
-	int ret = hv_iommu_init();
+	int detected = iommu_detected;
 
-	if (ret == -ENODEV)
-		return old_iommu_init();
-	return ret;
+	if (!hv_iommu_init())
+		return 0;
+	iommu_detected = detected;
+	return old_iommu_init();
 }
 ...
 	old_iommu_init = x86_init.iommu.iommu_init;
 	x86_init.iommu.iommu_init = hv_iommu_init_or_old;
 ```
 
-`hv_iommu_init()` changes no state on any path that returns `-ENODEV`. When firmware describes no IOMMU, the previous
-hook is `iommu_init_noop()`, so a guest using Hyper-V's own pvIOMMU sees no change.
+That covers every way Hyper-V's IOMMU can fail to come up: it is absent or unusable, another IOMMU was detected first,
+the capability hypercall fails with a status other than "invalid hypercall code", or the init fails after claiming
+`iommu_detected`. When firmware describes no IOMMU, the previous hook is `iommu_init_noop()`, so a guest using Hyper-V's
+own pvIOMMU sees no change.
 
-An earlier version of the fix chose by `iommu_detected` instead. That misses the `intel_iommu=off` case:
-`detect_intel_iommu()` sets the hook but leaves `iommu_detected` at 0 when DMA remapping is off. `repro.sh` checks that
-case too.
+Two earlier versions of the fix chose differently. One chose by `iommu_detected` alone, which misses the
+`intel_iommu=off` case: `detect_intel_iommu()` sets the hook but leaves `iommu_detected` at 0 when DMA remapping is off.
+The other fell back only on `-ENODEV`, which misses a failing hypercall and a partway failure. `repro.sh` checks the
+`intel_iommu=off` case.
 
 ## How it was found
 

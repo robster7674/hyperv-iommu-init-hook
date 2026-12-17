@@ -1,6 +1,6 @@
-From 78728c0d82a0a123089c2d78de125dbf1f4f2aad Mon Sep 17 00:00:00 2001
+From bbf54faf32ea85eddc4b74b18c0b9bf040bd7f51 Mon Sep 17 00:00:00 2001
 From: Rob <rob@performanceinsights.ai>
-Date: Thu, 17 Dec 2026 20:50:08 +0100
+Date: Thu, 17 Dec 2026 21:35:07 +0100
 Subject: [PATCH] x86/hyperv: keep the firmware IOMMU's init when Hyper-V has
  no IOMMU
 
@@ -20,10 +20,12 @@ intel_iommu_init() is also skipped when DMA remapping is off
 (intel_iommu=off, or INTEL_IOMMU_DEFAULT_ON=n).  It would still switch
 off IOMMUs that a previous kernel left enabled across kexec.
 
-Keep the previous hook and call it when hv_iommu_init() returns
--ENODEV.  hv_iommu_init() changes no state before it returns -ENODEV.
-When firmware describes no IOMMU, the previous hook is
-iommu_init_noop(), so a guest using Hyper-V's own IOMMU sees no change.
+Keep the previous hook and call it whenever hv_iommu_init() fails:
+Hyper-V offers no IOMMU, it is unusable, another IOMMU was detected,
+the capability hypercall fails, or the init fails partway, in which
+case iommu_detected is put back as it was.  When firmware describes no
+IOMMU, the previous hook is iommu_init_noop(), so a guest using
+Hyper-V's own IOMMU sees no change.
 
 Hyper-V must be the detected hypervisor: a KVM guest with Hyper-V
 enlightenments is detected as KVM unless the KVM signature is hidden.
@@ -54,14 +56,22 @@ ran the reproducer and the tests.
 Fixes: 2690d4156b51 ("iommu/hyperv: Add para-virtualized IOMMU support for Hyper-V guest")
 Link: https://github.com/robster7674/hyperv-iommu-init-hook
 ---
- arch/x86/hyperv/hv_init.c | 21 ++++++++++++++++++++-
- 1 file changed, 20 insertions(+), 1 deletion(-)
+ arch/x86/hyperv/hv_init.c | 25 ++++++++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
 
 diff --git a/arch/x86/hyperv/hv_init.c b/arch/x86/hyperv/hv_init.c
-index b90e6f4..724d381 100644
+index b90e6f4..7450ddb 100644
 --- a/arch/x86/hyperv/hv_init.c
 +++ b/arch/x86/hyperv/hv_init.c
-@@ -421,6 +421,24 @@ static struct syscore hv_syscore = {
+@@ -22,6 +22,7 @@
+ #include <asm/mshyperv.h>
+ #include <asm/msr.h>
+ #include <asm/idtentry.h>
++#include <asm/iommu.h>
+ #include <asm/set_memory.h>
+ #include <linux/kexec.h>
+ #include <linux/version.h>
+@@ -421,6 +422,27 @@ static struct syscore hv_syscore = {
  
  static void (* __initdata old_setup_percpu_clockev)(void);
  
@@ -71,22 +81,25 @@ index b90e6f4..724d381 100644
 +/*
 + * An IOMMU that firmware describes (a VT-d or AMD-Vi the VMM emulates) is
 + * detected before hyperv_init() and sets its own init hook.  Run that hook
-+ * when Hyper-V offers no IOMMU of its own.
++ * whenever Hyper-V's IOMMU does not come up: absent, unusable, another
++ * IOMMU detected first, or failed partway.  A failure after
++ * hv_iommu_init() claimed iommu_detected leaves it as it was before.
 + */
 +static int __init hv_iommu_init_or_old(void)
 +{
-+	int ret = hv_iommu_init();
++	int detected = iommu_detected;
 +
-+	if (ret == -ENODEV)
-+		return old_iommu_init();
-+	return ret;
++	if (!hv_iommu_init())
++		return 0;
++	iommu_detected = detected;
++	return old_iommu_init();
 +}
 +#endif
 +
  static void __init hv_stimer_setup_percpu_clockev(void)
  {
  	int ret;
-@@ -580,7 +598,8 @@ skip_hypercall_pg_init:
+@@ -580,7 +602,8 @@ skip_hypercall_pg_init:
  	x86_init.timers.setup_percpu_clockev = hv_stimer_setup_percpu_clockev;
  
  #ifdef CONFIG_HYPERV_PVIOMMU
