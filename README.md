@@ -95,4 +95,16 @@ Nested KVM is not needed: the guest is a single level.
 The workflow runs on every push to `main` and on demand (Actions → "Reproduce on mainline" → Run workflow, optionally
 with a commit). It passes when the unpatched kernel fails and the fixed kernel passes.
 
-Results are added here after the first run.
+### 2026-12-17, mainline `426c963dc351` (v7.4-rc7-120)
+
+GitHub-hosted runner: AMD EPYC 7763, QEMU 8.2.2 with KVM
+([run](https://github.com/robster7674/hyperv-iommu-init-hook/actions/runs/50146374375)).
+
+| Kernel | `intel_iommu=` | Guest detects KVM | Guest detects Hyper-V (`kvm=off`) | Result |
+|---|---|---|---|---|
+| unpatched | on | 4 groups, `dmar0`, VT-d debugfs | 0 groups, no `dmar0`, no VT-d debugfs | FAIL |
+| unpatched | off | 0 groups, VT-d debugfs | 0 groups, no VT-d debugfs | FAIL |
+| `fix.patch` | on | 4 groups, `dmar0`, VT-d debugfs | 4 groups, `dmar0`, VT-d debugfs | PASS |
+| `fix.patch` | off | 0 groups, VT-d debugfs | 0 groups, VT-d debugfs | PASS |
+
+With `intel_iommu=off` the VT-d debugfs directory shows that `intel_iommu_init()` ran; without the fix it does not run.
