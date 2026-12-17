@@ -1,0 +1,94 @@
+From 78728c0d82a0a123089c2d78de125dbf1f4f2aad Mon Sep 17 00:00:00 2001
+From: Rob <rob@performanceinsights.ai>
+Date: Thu, 17 Dec 2026 20:50:08 +0100
+Subject: [PATCH] x86/hyperv: keep the firmware IOMMU's init when Hyper-V has
+ no IOMMU
+
+hyperv_init() runs as x86_platform.apic_post_init, after
+pci_iommu_alloc() has run detect_intel_iommu(), amd_iommu_detect() and
+gart_iommu_hole_init().  Each of these points
+x86_init.iommu.iommu_init at its driver's init.  Since
+commit 2690d4156b51 ("iommu/hyperv: Add para-virtualized IOMMU support for Hyper-V guest"),
+hyperv_init() then replaces that hook with hv_iommu_init(), which
+returns -ENODEV when Hyper-V offers no IOMMU or another IOMMU was
+detected.  The driver of the IOMMU that firmware
+describes then never initializes: a guest that detects Hyper-V and has
+an emulated VT-d boots with no IOMMU groups, and vfio-pci cannot take
+its devices.  Interrupt remapping, set up earlier, is not affected.
+
+intel_iommu_init() is also skipped when DMA remapping is off
+(intel_iommu=off, or INTEL_IOMMU_DEFAULT_ON=n).  It would still switch
+off IOMMUs that a previous kernel left enabled across kexec.
+
+Keep the previous hook and call it when hv_iommu_init() returns
+-ENODEV.  hv_iommu_init() changes no state before it returns -ENODEV.
+When firmware describes no IOMMU, the previous hook is
+iommu_init_noop(), so a guest using Hyper-V's own IOMMU sees no change.
+
+Hyper-V must be the detected hypervisor: a KVM guest with Hyper-V
+enlightenments is detected as KVM unless the KVM signature is hidden.
+
+Reproducer: a guest kernel with CONFIG_HYPERV_PVIOMMU=y under QEMU with
+-machine q35,kernel-irqchip=split, -cpu
+host,kvm=off,hv-relaxed,hv-vpindex,hv-time,hv-synic and -device
+intel-iommu,intremap=on,caching-mode=on, booted with intel_iommu=on:
+"Hypervisor detected: Microsoft Hyper-V", and no "Adding to iommu
+group" lines.  With this patch the devices get their groups.  Without
+kvm=off the guest detects KVM and is not affected.
+
+TESTED-PLACEHOLDER
+
+This bug was found with an AI coding assistant, Claude Code (Claude
+Opus 5.5), while rebasing an out-of-tree KVM series onto v7.4-rc7: a
+nested guest's vfio-pci could no longer bind its NVMe.  The assistant
+traced the cause, wrote this patch and this changelog, and wrote and
+ran the reproducer and the tests.
+
+Fixes: 2690d4156b51 ("iommu/hyperv: Add para-virtualized IOMMU support for Hyper-V guest")
+Link: https://github.com/robster7674/hyperv-iommu-init-hook
+---
+ arch/x86/hyperv/hv_init.c | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/arch/x86/hyperv/hv_init.c b/arch/x86/hyperv/hv_init.c
+index b90e6f4..724d381 100644
+--- a/arch/x86/hyperv/hv_init.c
++++ b/arch/x86/hyperv/hv_init.c
+@@ -421,6 +421,24 @@ static struct syscore hv_syscore = {
+ 
+ static void (* __initdata old_setup_percpu_clockev)(void);
+ 
++#ifdef CONFIG_HYPERV_PVIOMMU
++static int (* __initdata old_iommu_init)(void);
++
++/*
++ * An IOMMU that firmware describes (a VT-d or AMD-Vi the VMM emulates) is
++ * detected before hyperv_init() and sets its own init hook.  Run that hook
++ * when Hyper-V offers no IOMMU of its own.
++ */
++static int __init hv_iommu_init_or_old(void)
++{
++	int ret = hv_iommu_init();
++
++	if (ret == -ENODEV)
++		return old_iommu_init();
++	return ret;
++}
++#endif
++
+ static void __init hv_stimer_setup_percpu_clockev(void)
+ {
+ 	int ret;
+@@ -580,7 +598,8 @@ skip_hypercall_pg_init:
+ 	x86_init.timers.setup_percpu_clockev = hv_stimer_setup_percpu_clockev;
+ 
+ #ifdef CONFIG_HYPERV_PVIOMMU
+-	x86_init.iommu.iommu_init = hv_iommu_init;
++	old_iommu_init = x86_init.iommu.iommu_init;
++	x86_init.iommu.iommu_init = hv_iommu_init_or_old;
+ #endif
+ 
+ 	hv_apic_init();
+-- 
+2.43.0
+

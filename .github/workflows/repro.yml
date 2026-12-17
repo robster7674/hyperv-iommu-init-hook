@@ -1,0 +1,74 @@
+name: Reproduce on mainline
+# Builds a mainline commit (default: the head of master) as is and with
+# fix.patch, and runs repro.sh on both under KVM on the runner.  Expected:
+# the unpatched kernel fails, the fixed one passes.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "mainline commit (40 hex; empty: head of master)"
+        default: ""
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Host info
+        run: uname -a; nproc; free -g; grep -m1 'model name' /proc/cpuinfo; ls -l /dev/kvm || true
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential flex bison bc libelf-dev libssl-dev git ca-certificates cpio file \
+            busybox-static qemu-system-x86
+      - name: KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Resolve the commit
+        id: sha
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if [ -z "$SHA" ]; then
+            SHA=$(git ls-remote https://github.com/torvalds/linux refs/heads/master | cut -f1)
+          fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 hex digits"; exit 1; }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+      - name: Build, as is and with fix.patch
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: ./build.sh "$SHA" "$RUNNER_TEMP/linux" out
+      - name: Reproduce
+        id: repro
+        run: |
+          set +e
+          ./repro.sh results out/bzImage-base out/bzImage-fix
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+      - name: Verdict
+        if: always()
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          {
+            echo "Mainline at \`$SHA\`"
+            echo
+            echo '```'
+            cat results/summary.txt 2>/dev/null || echo "no summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Expected: the unpatched kernel fails and the fixed one passes.
+          grep -q '^RESULT bzImage-base .*: FAIL' results/summary.txt
+          grep -q '^RESULT bzImage-fix .*: PASS' results/summary.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: repro-results
+          path: results
